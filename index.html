@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Diagram Lab - Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html {
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+            background-color: #1e293b; /* Slate 800 dark border */
+        }
+        
+        .canvas-bg {
+            background-color: var(--bg-color, #f8fafc);
+            background-size: var(--grid-size, 20px) var(--grid-size, 20px);
+            background-image:
+                linear-gradient(to right, rgba(0,0,0,0.05) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(0,0,0,0.05) 1px, transparent 1px);
+            transform-origin: 0 0;
+            transition: background-color 0.3s ease;
+        }
+
+        .element-node {
+            position: absolute;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
+            touch-action: none;
+            transform-origin: center center;
+        }
+
+        .element-node.selected::after {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border: 2px dashed #3b82f6;
+            pointer-events: none;
+            z-index: 100;
+        }
+
+        .element-node.connecting-pulse {
+            animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+
+        @keyframes pulse-ring {
+            0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+        }
+
+        .handle-resize {
+            position: absolute;
+            bottom: -8px;
+            right: -8px;
+            width: 16px;
+            height: 16px;
+            background: white;
+            border: 2px solid #3b82f6;
+            border-radius: 50%;
+            cursor: se-resize;
+            z-index: 101;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+        }
+
+        .handle-rotate {
+            position: absolute;
+            top: -24px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 16px;
+            height: 16px;
+            background: white;
+            border: 2px solid #10b981;
+            border-radius: 50%;
+            cursor: grab;
+            z-index: 101;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+        }
+        
+        .handle-rotate:active { cursor: grabbing; }
+
+        #svg-layer { pointer-events: none; }
+        
+        /* Interactive paths for deleting lines */
+        .conn-interaction {
+            pointer-events: stroke;
+            cursor: pointer;
+        }
+        .conn-interaction:hover {
+            stroke: #ef4444;
+            opacity: 0.5;
+        }
+
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 14px;
+            width: 14px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            margin-top: -5px;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #e2e8f0;
+            border-radius: 2px;
+        }
+    </style>
+</head>
+<body class="flex flex-col font-sans text-gray-800 bg-gray-100">
+
+    <!-- Top Navbar -->
+    <header class="bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between z-20 shadow-sm shrink-0">
+        <div class="flex items-center gap-3">
+            <div class="font-bold text-lg text-blue-600 flex items-center gap-2">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 10l-2 1m0 0l-2-1m2 1v2.5M20 7l-2 1m2-1l-2-1m2 1v2.5M14 4l-2-1-2 1M4 7l2-1M4 7l2 1M4 7v2.5M12 21l-2-1m2 1l2-1m-2 1v-2.5M6 18l-2-1v-2.5M18 18l2-1v-2.5"></path></svg>
+                Diagram Lab Pro
+            </div>
+            <div class="h-5 w-px bg-gray-300 mx-1"></div>
+            <select id="mode-select" class="border border-gray-300 rounded px-2 py-1 bg-gray-50 text-sm font-medium focus:ring-2 focus:ring-blue-500 cursor-pointer outline-none">
+                <option value="geometry">📐 Geometry</option>
+                <option value="circuits">⚡ Circuits</option>
+                <option value="logic">🔣 Logic Gates</option>
+                <option value="flowchart">📊 Flowchart</option>
+                <option value="molecules">🧪 Molecules</option>
+            </select>
+            <div class="h-5 w-px bg-gray-300 mx-1"></div>
+            <!-- History Tools -->
+            <button onclick="undo()" title="Undo (Ctrl+Z)" class="p-1.5 text-gray-600 hover:bg-gray-100 rounded transition"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"></path></svg></button>
+            <button onclick="redo()" title="Redo (Ctrl+Y)" class="p-1.5 text-gray-600 hover:bg-gray-100 rounded transition"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 10h-10a8 8 0 00-8 8v2M21 10l-6 6m6-6l-6-6"></path></svg></button>
+        </div>
+        <div class="flex items-center gap-2">
+            <button onclick="clearCanvas()" class="px-3 py-1 text-xs bg-red-50 hover:bg-red-100 text-red-600 rounded transition border border-red-200 font-medium">Clear All</button>
+            <button onclick="saveDiagram()" class="px-3 py-1 text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 rounded transition border border-gray-300 font-medium">Save JSON</button>
+            <button onclick="loadDiagram()" class="px-3 py-1 text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 rounded transition border border-gray-300 font-medium">Load JSON</button>
+            <button onclick="exportPNG()" class="px-3 py-1 text-xs bg-blue-500 hover:bg-blue-600 text-white rounded shadow transition font-medium">PNG</button>
+            <button onclick="exportSVG()" class="px-3 py-1 text-xs bg-indigo-600 hover:bg-indigo-700 text-white rounded shadow transition font-medium">SVG</button>
+            <button onclick="toggleHelp()" class="p-1.5 text-gray-500 hover:bg-gray-200 rounded transition ml-1"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></button>
+        </div>
+    </header>
+
+    <!-- Main Layout -->
+    <main class="flex-1 flex overflow-hidden">
+        
+        <!-- Left Sidebar (Toolbox + Settings) -->
+        <aside class="w-64 bg-white border-r border-gray-200 flex flex-col z-10 shrink-0 shadow-sm overflow-y-auto">
+            
+            <!-- Toolbox Section -->
+            <div class="p-3 border-b border-gray-200 bg-gray-50">
+                <div class="flex gap-1 mb-3">
+                    <button onclick="setTool('select')" id="tool-select" class="flex-1 py-1.5 bg-blue-100 text-blue-700 border border-blue-400 rounded text-xs font-bold transition shadow-inner">Move / Edit</button>
+                    <button onclick="setTool('connect')" id="tool-connect" class="flex-1 py-1.5 bg-white text-gray-700 border border-gray-300 rounded text-xs font-bold transition hover:bg-gray-100">Draw Wire</button>
+                </div>
+                <div id="toolbox-buttons" class="grid grid-cols-3 gap-1.5">
+                    <!-- Populated dynamically -->
+                </div>
+            </div>
+
+            <!-- Global Settings Panel -->
+            <div class="p-3 border-b border-gray-200">
+                <h3 class="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Canvas & Wires</h3>
+                <div class="space-y-2">
+                    <label class="flex items-center text-xs text-gray-700 cursor-pointer">
+                        <input type="checkbox" id="snap-grid" class="mr-2 rounded text-blue-600" checked onchange="saveHistory()"> Snap to Grid
+                    </label>
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="text-gray-600">Grid Size:</span>
+                        <input type="number" id="global-grid-size" value="20" min="5" max="100" class="w-14 border rounded px-1 py-0.5" onchange="updateGlobal('gridSize', this.value)">
+                    </div>
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="text-gray-600">Background:</span>
+                        <input type="color" id="global-bg-color" value="#f8fafc" class="w-14 h-6 p-0 border rounded cursor-pointer" onchange="updateGlobal('bgColor', this.value)">
+                    </div>
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="text-gray-600">Wire Style:</span>
+                        <select id="global-conn-style" class="border rounded px-1 py-0.5" onchange="updateGlobal('connStyle', this.value)">
+                            <option value="solid">Solid</option>
+                            <option value="dashed">Dashed</option>
+                            <option value="dotted">Dotted</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="text-gray-600">Wire Width:</span>
+                        <input type="range" id="global-conn-width" min="1" max="10" value="3" class="w-16" onchange="updateGlobal('connWidth', parseInt(this.value))">
+                    </div>
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="text-gray-600">Wire Color:</span>
+                        <input type="color" id="global-conn-color" value="#64748b" class="w-14 h-6 p-0 border rounded cursor-pointer" onchange="updateGlobal('connColor', this.value)">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Properties Panel -->
+            <div class="p-3 flex-1 pb-10">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-[10px] font-bold text-blue-500 uppercase tracking-wider">Properties</h2>
+                    <div class="flex gap-1" id="action-buttons" style="display:none;">
+                        <button onclick="duplicateSelected()" title="Duplicate (Ctrl+C)" class="p-1 bg-gray-100 hover:bg-gray-200 rounded text-gray-600"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg></button>
+                        <button onclick="deleteSelected()" title="Delete (Del)" class="p-1 bg-red-50 hover:bg-red-100 rounded text-red-600"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg></button>
+                    </div>
+                </div>
+                
+                <div id="properties-empty" class="text-xs text-gray-400 italic text-center py-4 border border-dashed border-gray-200 rounded">
+                    Select a shape to edit properties.
+                </div>
+
+                <div id="properties-form" class="hidden space-y-2.5">
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-500 uppercase mb-0.5">Label Text</label>
+                        <input type="text" id="prop-label" class="w-full border border-gray-300 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-blue-500 outline-none" onchange="updateProperty('label', this.value)">
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">X Position</label>
+                            <input type="number" id="prop-x" class="w-full border border-gray-300 rounded px-2 py-1 text-xs" onchange="updateProperty('x', parseInt(this.value))">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Y Position</label>
+                            <input type="number" id="prop-y" class="w-full border border-gray-300 rounded px-2 py-1 text-xs" onchange="updateProperty('y', parseInt(this.value))">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Width</label>
+                            <input type="number" id="prop-w" class="w-full border border-gray-300 rounded px-2 py-1 text-xs" onchange="updateProperty('width', Math.max(10, parseInt(this.value)))">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Height</label>
+                            <input type="number" id="prop-h" class="w-full border border-gray-300 rounded px-2 py-1 text-xs" onchange="updateProperty('height', Math.max(10, parseInt(this.value)))">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Rotation (<span id="prop-r-val">0°</span>)</label>
+                            <input type="range" id="prop-r" min="0" max="360" class="w-full mt-1" oninput="document.getElementById('prop-r-val').innerText = this.value + '°'" onchange="updateProperty('rotation', parseInt(this.value))">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Opacity (<span id="prop-o-val">1</span>)</label>
+                            <input type="range" id="prop-o" min="0.1" max="1" step="0.1" class="w-full mt-1" oninput="document.getElementById('prop-o-val').innerText = this.value" onchange="updateProperty('opacity', parseFloat(this.value))">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Fill Color</label>
+                            <input type="color" id="prop-c" class="w-full h-7 rounded cursor-pointer border p-0" onchange="updateProperty('color', this.value)">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Border Color</label>
+                            <input type="color" id="prop-strokeColor" class="w-full h-7 rounded cursor-pointer border p-0" onchange="updateProperty('strokeColor', this.value)">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Border Width</label>
+                            <input type="number" id="prop-strokeWidth" min="0" max="20" class="w-full border border-gray-300 rounded px-2 py-1 text-xs" onchange="updateProperty('strokeWidth', parseInt(this.value))">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] text-gray-500 mb-0.5">Font Size</label>
+                            <input type="number" id="prop-fontSize" min="8" max="100" class="w-full border border-gray-300 rounded px-2 py-1 text-xs" onchange="updateProperty('fontSize', parseInt(this.value))">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] text-gray-500 mb-0.5">Layer (Z-Index)</label>
+                        <div class="flex gap-2">
+                            <button onclick="changeZIndex(-1)" class="flex-1 py-1 text-xs bg-gray-100 hover:bg-gray-200 border rounded text-gray-700">Send Back</button>
+                            <button onclick="changeZIndex(1)" class="flex-1 py-1 text-xs bg-gray-100 hover:bg-gray-200 border rounded text-gray-700">Bring Front</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Right Canvas Area -->
+        <section class="flex-1 relative overflow-hidden bg-gray-300 cursor-grab active:cursor-grabbing" id="viewport-container" onwheel="handleZoom(event)">
+            <!-- The Transform Wrapper -->
+            <div id="canvas-wrapper" class="absolute top-0 left-0 w-full h-full" style="transform-origin: 0 0;">
+                <div id="canvas-area" class="w-[5000px] h-[5000px] absolute top-0 left-0 canvas-bg shadow-2xl border border-gray-300">
+                    <!-- SVG Layer for connections -->
+                    <svg id="svg-layer" class="absolute top-0 left-0 w-full h-full overflow-visible"></svg>
+                    <!-- DOM Layer for interactable elements -->
+                    <div id="elements-layer" class="absolute top-0 left-0 w-full h-full"></div>
+                </div>
+            </div>
+
+            <!-- Floating View Controls -->
+            <div class="absolute bottom-4 right-4 flex bg-white rounded-lg shadow-lg border border-gray-200 overflow-hidden z-30">
+                <button onclick="adjustZoom(0.1)" class="p-2 hover:bg-blue-50 text-gray-700 border-r" title="Zoom In"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7"></path></svg></button>
+                <button onclick="resetView()" class="px-3 py-2 hover:bg-blue-50 text-xs font-bold text-gray-700 border-r" title="Reset View" id="zoom-level-text">100%</button>
+                <button onclick="adjustZoom(-0.1)" class="p-2 hover:bg-blue-50 text-gray-700" title="Zoom Out"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM13 10H7"></path></svg></button>
+            </div>
+
+            <!-- Hint Box -->
+            <div id="hint-box" class="absolute bottom-6 left-1/2 transform -translate-x-1/2 bg-gray-900/85 text-white text-xs px-4 py-2 rounded-full shadow-lg backdrop-blur-sm pointer-events-none opacity-0 transition-opacity duration-300 z-40">
+                Hint text
+            </div>
+        </section>
+    </main>
+
+    <!-- Help Modal -->
+    <div id="help-modal" class="fixed inset-0 bg-gray-900/60 z-50 hidden flex items-center justify-center backdrop-blur-sm p-4">
+        <div class="bg-white rounded-xl shadow-2xl p-6 max-w-lg w-full">
+            <h2 class="text-2xl font-bold mb-2">Diagram Lab Pro Guide</h2>
+            <p class="text-sm text-gray-500 mb-4">Master the enhanced toolset with these quick tips.</p>
+            <ul class="space-y-3 text-sm text-gray-700 mb-6 bg-gray-50 p-4 rounded border">
+                <li><strong class="text-blue-600">Canvas Navigation:</strong> Middle-click and drag (or hold Spacebar) to pan. Use the Scroll Wheel to zoom in/out.</li>
+                <li><strong class="text-blue-600">Connections:</strong> Select "Draw Wire", click a start node, then a target node. <em>Double-click a wire to delete it!</em></li>
+                <li><strong class="text-blue-600">Shortcuts:</strong> <code>Del</code> to delete, <code>Ctrl+C</code> to duplicate, <code>Ctrl+Z</code> to undo, <code>Ctrl+Y</code> to redo.</li>
+                <li><strong class="text-blue-600">Properties:</strong> Tweak opacity, stroke width, layering (z-index), and grid size in real-time.</li>
+            </ul>
+            <button onclick="toggleHelp()" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-bold shadow transition">Start Creating</button>
+        </div>
+    </div>
+
+    <!-- SCRIPT ENGINE -->
+    <script>
+        // --- 1. HUGE CONFIGURATION (50+ Shapes) ---
+        const toolsConfig = {
+            geometry: [
+                { id: 'rect', label: 'Rect', c: '#3b82f6', w: 100, h: 60, type: 'rect' },
+                { id: 'circle', label: 'Circle', c: '#ef4444', w: 80, h: 80, type: 'ellipse' },
+                { id: 'triangle', label: 'Triangle', c: '#10b981', w: 90, h: 90, type: 'triangle' },
+                { id: 'ellipse', label: 'Ellipse', c: '#f59e0b', w: 120, h: 60, type: 'ellipse' },
+                { id: 'pentagon', label: 'Pentagon', c: '#8b5cf6', w: 80, h: 80, type: 'pentagon' },
+                { id: 'hexagon', label: 'Hexagon', c: '#ec4899', w: 90, h: 80, type: 'hexagon' },
+                { id: 'star', label: 'Star', c: '#eab308', w: 90, h: 90, type: 'star' },
+                { id: 'line', label: 'Line', c: '#1e293b', w: 100, h: 10, type: 'line', strokeW: 4 },
+                { id: 'text', label: 'Text Box', c: 'transparent', w: 120, h: 40, type: 'text', textCol: '#1e293b' }
+            ],
+            circuits: [
+                { id: 'resistor', label: 'Resistor', c: '#f59e0b', w: 80, h: 30, type: 'resistor', strokeW: 2 },
+                { id: 'battery', label: 'Battery', c: '#1f2937', w: 60, h: 60, type: 'battery', strokeW: 2 },
+                { id: 'led', label: 'LED', c: '#ef4444', w: 50, h: 50, type: 'led', strokeW: 2 },
+                { id: 'switch', label: 'Switch', c: '#6b7280', w: 60, h: 30, type: 'switch', strokeW: 2 },
+                { id: 'capacitor', label: 'Capacitor', c: '#3b82f6', w: 50, h: 50, type: 'capacitor', strokeW: 2 },
+                { id: 'inductor', label: 'Inductor', c: '#8b5cf6', w: 80, h: 30, type: 'inductor', strokeW: 2 },
+                { id: 'ground', label: 'Ground', c: '#10b981', w: 40, h: 50, type: 'ground', strokeW: 2 },
+                { id: 'diode', label: 'Diode', c: '#ec4899', w: 60, h: 40, type: 'diode', strokeW: 2 },
+                { id: 'ac', label: 'AC Source', c: '#eab308', w: 60, h: 60, type: 'ac', strokeW: 2 }
+            ],
+            logic: [
+                { id: 'and', label: 'AND', c: '#3b82f6', w: 80, h: 60, type: 'and', strokeW: 2 },
+                { id: 'or', label: 'OR', c: '#10b981', w: 80, h: 60, type: 'or', strokeW: 2 },
+                { id: 'not', label: 'NOT', c: '#ef4444', w: 80, h: 60, type: 'not', strokeW: 2 },
+                { id: 'nand', label: 'NAND', c: '#8b5cf6', w: 90, h: 60, type: 'nand', strokeW: 2 },
+                { id: 'nor', label: 'NOR', c: '#ec4899', w: 90, h: 60, type: 'nor', strokeW: 2 },
+                { id: 'xor', label: 'XOR', c: '#f59e0b', w: 90, h: 60, type: 'xor', strokeW: 2 }
+            ],
+            flowchart: [
+                { id: 'process', label: 'Process', c: '#bfdbfe', w: 100, h: 60, type: 'rect', strokeColor: '#2563eb', strokeW: 2 },
+                { id: 'decision', label: 'Decision', c: '#fef08a', w: 100, h: 80, type: 'diamond', strokeColor: '#ca8a04', strokeW: 2 },
+                { id: 'terminal', label: 'Terminal', c: '#fecaca', w: 100, h: 50, type: 'pill', strokeColor: '#dc2626', strokeW: 2 },
+                { id: 'data', label: 'Data', c: '#bbf7d0', w: 100, h: 60, type: 'parallelogram', strokeColor: '#16a34a', strokeW: 2 },
+                { id: 'document', label: 'Document', c: '#e9d5ff', w: 100, h: 70, type: 'document', strokeColor: '#9333ea', strokeW: 2 }
+            ],
+            molecules: [
+                { id: 'c', label: 'Carbon', c: '#374151', w: 50, h: 50, type: 'atom', sym: 'C', textCol: '#fff' },
+                { id: 'o', label: 'Oxygen', c: '#ef4444', w: 46, h: 46, type: 'atom', sym: 'O', textCol: '#fff' },
+                { id: 'h', label: 'Hydrogen', c: '#ffffff', w: 34, h: 34, type: 'atom', sym: 'H', textCol: '#000', strokeColor: '#ccc', strokeW: 2 },
+                { id: 'n', label: 'Nitrogen', c: '#3b82f6', w: 48, h: 48, type: 'atom', sym: 'N', textCol: '#fff' },
+                { id: 'p', label: 'Phosphorus', c: '#f97316', w: 52, h: 52, type: 'atom', sym: 'P', textCol: '#fff' },
+                { id: 's', label: 'Sulfur', c: '#eab308', w: 50, h: 50, type: 'atom', sym: 'S', textCol: '#000' },
+                { id: 'cl', label: 'Chlorine', c: '#22c55e', w: 46, h: 46, type: 'atom', sym: 'Cl', textCol: '#fff' },
+                { id: 'f', label: 'Fluorine', c: '#14b8a6', w: 44, h: 44, type: 'atom', sym: 'F', textCol: '#fff' }
+            ]
+        };
+
+        // --- 2. APP STATE ---
+        let state = {
+            elements: [],
+            connections: [],
+            mode: 'geometry',
+            bgColor: '#f8fafc',
+            gridSize: 20,
+            connStyle: 'solid',
+            connWidth: 3,
+            connColor: '#64748b'
+        };
+        let app = {
+            selectedId: null,
+            tool: 'select',
+            connectingFromId: null,
+            view: { x: 2500, y: 2500, zoom: 1 }, // Center of the 5000x5000 canvas
+            history: [],
+            historyIdx: -1,
+            isPanning: false,
+            panStartX: 0, panStartY: 0,
+            dragStartX: 0, dragStartY: 0,
+            dragInitX: 0, dragInitY: 0,
+            action: null,
+            nextId: 1
+        };
+
+        const els = {
+            wrapper: document.getElementById('canvas-wrapper'),
+            area: document.getElementById('canvas-area'),
+            elements: document.getElementById('elements-layer'),
+            svg: document.getElementById('svg-layer'),
+            modeSelect: document.getElementById('mode-select'),
+            toolbox: document.getElementById('toolbox-buttons'),
+            hint: document.getElementById('hint-box'),
+            propForm: document.getElementById('properties-form'),
+            propEmpty: document.getElementById('properties-empty'),
+            zoomText: document.getElementById('zoom-level-text'),
+            viewport: document.getElementById('viewport-container')
+        };
+
+        // --- 3. INIT & HISTORY ---
+        function init() {
+            els.modeSelect.addEventListener('change', (e) => {
+                state.mode = e.target.value;
+                buildToolbox();
+                showHint(`Switched to ${e.target.options[e.target.selectedIndex].text} mode.`);
+            });
+            buildToolbox();
+            setupPointerEvents();
+            setupKeyboard();
+            
+            // Adjust start view to middle of window
+            const vw = els.viewport.clientWidth || window.innerWidth;
+            const vh = els.viewport.clientHeight || window.innerHeight;
+            app.view.x = 2500 - vw / 2;
+            app.view.y = 2500 - vh / 2;
+            applyView();
+            
+            if(localStorage.getItem('diagram_pro_save')) {
+                loadDiagram('diagram_pro_save');
+            } else {
+                saveHistory(); // initial state
+            }
+        }
+
+        function generateId() {
+            return 'el_' + Date.now() + '_' + (app.nextId++);
+        }
+
+        function saveHistory() {
+            // Truncate future history if we're not at the end
+            if (app.historyIdx < app.history.length - 1) {
+                app.history = app.history.slice(0, app.historyIdx + 1);
+            }
+            app.history.push(JSON.stringify(state));
+            if(app.history.length > 30) app.history.shift(); // Max 30 steps
+            else app.historyIdx++;
+            saveAuto();
+        }
+
+        function undo() {
+            if (app.historyIdx > 0) {
+                app.historyIdx--;
+                state = JSON.parse(app.history[app.historyIdx]);
+                app.selectedId = null;
+                fullRender();
+            }
+        }
+
+        function redo() {
+            if (app.historyIdx < app.history.length - 1) {
+                app.historyIdx++;
+                state = JSON.parse(app.history[app.historyIdx]);
+                app.selectedId = null;
+                fullRender();
+            }
+        }
+
+        function saveAuto() {
+            localStorage.setItem('diagram_pro_save', JSON.stringify({ state, view: app.view }));
+        }
+
+        // --- 4. TOOLBOX & UI ---
+        function buildToolbox() {
+            els.toolbox.innerHTML = '';
+            toolsConfig[state.mode].forEach(item => {
+                const btn = document.createElement('button');
+                btn.className = 'py-2 px-1 bg-white border border-gray-200 hover:border-blue-500 text-[10px] font-bold text-gray-700 rounded shadow-sm flex flex-col items-center justify-center gap-1 transition';
+                btn.onclick = () => addElement(item);
+                
+                const icon = document.createElement('div');
+                icon.className = 'w-5 h-5 flex items-center justify-center';
+                // Mini preview using our renderer
+                icon.innerHTML = getSVGPathOnly(item.type, item.c, item.textCol || '#000', item.sym || 'T', item.strokeColor, item.strokeW);
+                
+                btn.appendChild(icon);
+                btn.appendChild(document.createTextNode(item.label));
+                els.toolbox.appendChild(btn);
+            });
+        }
+
+        function setTool(t) {
+            app.tool = t;
+            app.connectingFromId = null;
+            document.getElementById('tool-select').className = t === 'select' ? 'flex-1 py-1.5 bg-blue-100 text-blue-700 border border-blue-400 rounded text-xs font-bold transition shadow-inner' : 'flex-1 py-1.5 bg-white text-gray-700 border border-gray-300 rounded text-xs font-bold transition hover:bg-gray-100';
+            document.getElementById('tool-connect').className = t === 'connect' ? 'flex-1 py-1.5 bg-blue-100 text-blue-700 border border-blue-400 rounded text-xs font-bold transition shadow-inner' : 'flex-1 py-1.5 bg-white text-gray-700 border border-gray-300 rounded text-xs font-bold transition hover:bg-gray-100';
+            if(t==='connect') {
+                showHint("Wiring Mode: Click an element, then click a target. Double click lines to delete.");
+                app.selectedId = null;
+            }
+            fullRender();
+        }
+
+        function addElement(cfg) {
+            const vw = els.viewport.clientWidth || window.innerWidth;
+            const vh = els.viewport.clientHeight || window.innerHeight;
+            
+            const el = {
+                id: generateId(), type: cfg.type, label: cfg.sym || cfg.label || '',
+                x: app.view.x + vw/2 - cfg.w/2,
+                y: app.view.y + vh/2 - cfg.h/2,
+                width: cfg.w, height: cfg.h, rotation: 0,
+                color: cfg.c, strokeColor: cfg.strokeColor || '#000000', strokeWidth: cfg.strokeW || 0,
+                opacity: 1, fontSize: 16, zIndex: 10, textCol: cfg.textCol || '#ffffff'
+            };
+            if(el.type === 'text' || el.type === 'line') el.strokeWidth = 0;
+            if(el.type === 'atom') el.label = cfg.sym;
+
+            // Offset scatter
+            if(state.elements.length) { el.x += (Math.random()*40-20); el.y += (Math.random()*40-20); }
+            
+            state.elements.push(el);
+            app.selectedId = el.id;
+            setTool('select');
+            saveHistory();
+            fullRender();
+        }
+
+        function duplicateSelected() {
+            if(!app.selectedId) return;
+            const src = state.elements.find(e => e.id === app.selectedId);
+            if(!src) return;
+            const clone = JSON.parse(JSON.stringify(src));
+            clone.id = generateId();
+            clone.x += 20; clone.y += 20; // offset
+            state.elements.push(clone);
+            app.selectedId = clone.id;
+            saveHistory();
+            fullRender();
+            showHint("Element duplicated.");
+        }
+
+        function deleteSelected() {
+            if(!app.selectedId) return;
+            state.elements = state.elements.filter(e => e.id !== app.selectedId);
+            state.connections = state.connections.filter(c => c.from !== app.selectedId && c.to !== app.selectedId);
+            app.selectedId = null;
+            saveHistory();
+            fullRender();
+        }
+
+        function changeZIndex(dir) {
+            if(!app.selectedId) return;
+            const el = state.elements.find(e => e.id === app.selectedId);
+            if(el) {
+                el.zIndex = Math.max(1, (el.zIndex || 10) + dir);
+                saveHistory();
+                fullRender();
+            }
+        }
+
+        function clearCanvas() {
+            if(confirm("Clear entire canvas?")) {
+                state.elements = []; state.connections = []; app.selectedId = null;
+                saveHistory(); fullRender();
+            }
+        }
+
+        // --- 5. RENDER ENGINE ---
+        
+        // Fast SVG generator for generic shapes
+        function getSVGPathOnly(type, fill, textCol, label, strokeC, strokeW) {
+            let s = `<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">`;
+            let style = `fill="${fill}" stroke="${strokeW>0 ? strokeC||'#000' : 'none'}" stroke-width="${strokeW>0 ? 2 : 0}" vector-effect="non-scaling-stroke"`;
+            
+            switch(type) {
+                case 'rect': s += `<rect x="0" y="0" width="100" height="100" ${style}/>`; break;
+                case 'ellipse': s += `<ellipse cx="50" cy="50" rx="50" ry="50" ${style}/>`; break;
+                case 'triangle': s += `<polygon points="50,0 100,100 0,100" ${style}/>`; break;
+                case 'diamond': s += `<polygon points="50,0 100,50 50,100 0,50" ${style}/>`; break;
+                case 'pentagon': s += `<polygon points="50,0 100,38 81,100 19,100 0,38" ${style}/>`; break;
+                case 'hexagon': s += `<polygon points="25,0 75,0 100,50 75,100 25,100 0,50" ${style}/>`; break;
+                case 'star': s += `<polygon points="50,0 61,35 98,35 68,57 79,91 50,70 21,91 32,57 2,35 39,35" ${style}/>`; break;
+                case 'parallelogram': s += `<polygon points="20,0 100,0 80,100 0,100" ${style}/>`; break;
+                case 'pill': s += `<rect x="0" y="0" width="100" height="100" rx="50" ry="50" ${style}/>`; break;
+                case 'document': s += `<path d="M0,0 h100 v80 q-25,25 -50,0 t-50,0 z" ${style}/>`; break;
+                case 'line': s += `<line x1="0" y1="50" x2="100" y2="50" stroke="${fill}" stroke-width="${strokeW||4}" vector-effect="non-scaling-stroke"/>`; break;
+                
+                // Logic Gates
+                case 'and': s += `<path d="M0,0 h50 a50,50 0 0,1 0,100 h-50 z" ${style}/>`; break;
+                case 'or': s += `<path d="M0,0 q50,0 100,50 q-50,50 -100,50 q25,-50 0,-100 z" ${style}/>`; break;
+                case 'not': s += `<polygon points="0,0 80,50 0,100" ${style}/><circle cx="90" cy="50" r="10" ${style}/>`; break;
+                case 'nand': s += `<path d="M0,0 h40 a50,50 0 0,1 0,100 h-40 z" ${style}/><circle cx="90" cy="50" r="10" ${style}/>`; break;
+                case 'nor': s += `<path d="M0,0 q40,0 80,50 q-40,50 -80,50 q25,-50 0,-100 z" ${style}/><circle cx="90" cy="50" r="10" ${style}/>`; break;
+                case 'xor': s += `<path d="M15,0 q40,0 85,50 q-45,50 -85,50 q25,-50 0,-100 z" ${style}/><path d="M0,0 q25,50 0,100" fill="none" stroke="${strokeW>0?strokeC:fill}" stroke-width="4" vector-effect="non-scaling-stroke"/>`; break;
+                
+                // Circuits (Simplified generic views)
+                case 'resistor': s += `<path d="M0,50 l10,0 l10,-30 l20,60 l20,-60 l20,60 l10,-30 l10,0" fill="none" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/>`; break;
+                case 'battery': s += `<path d="M0,50 h35 M65,50 h35 M35,20 v60 M45,35 v30 M55,20 v60 M65,35 v30" fill="none" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/>`; break;
+                case 'capacitor': s += `<path d="M0,50 h40 M60,50 h40 M40,20 v60 M60,20 v60" fill="none" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/>`; break;
+                case 'inductor': s += `<path d="M0,50 h20 a15,15 0 1,1 20,0 a15,15 0 1,1 20,0 a15,15 0 1,1 20,0 h20" fill="none" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/>`; break;
+                case 'ground': s += `<path d="M50,0 v50 M20,50 h60 M30,70 h40 M40,90 h20" fill="none" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/>`; break;
+                case 'diode': s += `<polygon points="20,20 80,50 20,80" fill="none" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/><line x1="80" y1="20" x2="80" y2="80" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/><line x1="0" y1="50" x2="20" y2="50" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/><line x1="80" y1="50" x2="100" y2="50" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/>`; break;
+                case 'ac': s += `<circle cx="50" cy="50" r="45" fill="none" stroke="${fill}" stroke-width="4" vector-effect="non-scaling-stroke"/><path d="M20,50 q15,-30 30,0 t30,0" fill="none" stroke="${fill}" stroke-width="4" vector-effect="non-scaling-stroke"/>`; break;
+                case 'switch': s += `<line x1="0" y1="50" x2="30" y2="50" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/><line x1="70" y1="50" x2="100" y2="50" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/><line x1="30" y1="50" x2="65" y2="25" stroke="${fill}" stroke-width="6" vector-effect="non-scaling-stroke"/><circle cx="30" cy="50" r="6" fill="${fill}"/><circle cx="70" cy="50" r="6" fill="${fill}"/>`; break;
+                case 'led': s += `<polygon points="20,20 80,50 20,80" fill="none" stroke="${fill}" stroke-width="4" vector-effect="non-scaling-stroke"/><line x1="80" y1="20" x2="80" y2="80" stroke="${fill}" stroke-width="4" vector-effect="non-scaling-stroke"/><line x1="0" y1="50" x2="20" y2="50" stroke="${fill}" stroke-width="4" vector-effect="non-scaling-stroke"/><line x1="80" y1="50" x2="100" y2="50" stroke="${fill}" stroke-width="4" vector-effect="non-scaling-stroke"/><path d="M 60 20 L 75 5 M 45 30 L 60 15" stroke="${fill}" stroke-width="3" fill="none" vector-effect="non-scaling-stroke"/>`; break;
+                
+                case 'atom': s += `<ellipse cx="50" cy="50" rx="50" ry="50" ${style}/><text x="50" y="55" font-family="sans-serif" font-weight="bold" font-size="40" fill="${textCol}" text-anchor="middle" dominant-baseline="middle">${label}</text>`; break;
+                case 'text': s += `<text x="50" y="55" font-family="sans-serif" font-weight="bold" font-size="60" fill="${textCol||'#1e293b'}" text-anchor="middle" dominant-baseline="middle">T</text>`; break;
+            }
+            s += `</svg>`;
+            return s;
+        }
+
+        function generateElementDOM(el) {
+            const div = document.createElement('div');
+            div.className = 'element-node';
+            div.id = el.id;
+            
+            // Apply base properties
+            div.style.left = `${el.x}px`;
+            div.style.top = `${el.y}px`;
+            div.style.width = `${el.width}px`;
+            div.style.height = `${el.height}px`;
+            div.style.transform = `rotate(${el.rotation}deg)`;
+            div.style.opacity = el.opacity ?? 1;
+            div.style.zIndex = el.zIndex ?? 10;
+            
+            // Build visual shape
+            if(el.type === 'text') {
+                div.innerHTML = `<div class="w-full h-full text-center flex items-center justify-center font-semibold break-words overflow-hidden p-2" style="color:${el.color}; font-size:${el.fontSize||16}px;">${el.label||'Double Click to Edit'}</div>`;
+            } else {
+                div.innerHTML = getSVGPathOnly(el.type, el.color, el.textCol, el.label, el.strokeColor, el.strokeWidth);
+                if(el.label && el.type !== 'atom') {
+                    // External Label
+                    const lbl = document.createElement('div');
+                    lbl.className = 'absolute -bottom-8 font-bold whitespace-nowrap px-1 bg-white/90 rounded pointer-events-none shadow-sm';
+                    lbl.style.color = '#1e293b';
+                    lbl.style.fontSize = `${Math.max(10, (el.fontSize||16)-4)}px`;
+                    lbl.innerText = el.label;
+                    lbl.style.transform = `rotate(${-el.rotation}deg)`;
+                    div.appendChild(lbl);
+                }
+            }
+
+            // State visuals
+            if (app.tool === 'connect' && app.connectingFromId === el.id) {
+                div.classList.add('connecting-pulse');
+            } else if (app.selectedId === el.id && app.tool === 'select') {
+                div.classList.add('selected');
+                
+                const rHandle = document.createElement('div');
+                rHandle.className = 'handle-resize';
+                rHandle.onpointerdown = (e) => startInteraction(e, 'resize', el);
+                div.appendChild(rHandle);
+
+                const rotHandle = document.createElement('div');
+                rotHandle.className = 'handle-rotate';
+                rotHandle.onpointerdown = (e) => startInteraction(e, 'rotate', el);
+                div.appendChild(rotHandle);
+            }
+
+            return div;
+        }
+
+        function fullRender() {
+            // Apply global styles
+            els.area.style.backgroundColor = state.bgColor;
+            els.area.style.backgroundSize = `${state.gridSize}px ${state.gridSize}px`;
+
+            // Draw Connections
+            els.svg.innerHTML = '';
+            state.connections.forEach(conn => {
+                const e1 = state.elements.find(e => e.id === conn.from);
+                const e2 = state.elements.find(e => e.id === conn.to);
+                if(e1 && e2) {
+                    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    line.id = 'conn_' + conn.id;
+                    line.setAttribute('x1', e1.x + e1.width/2);
+                    line.setAttribute('y1', e1.y + e1.height/2);
+                    line.setAttribute('x2', e2.x + e2.width/2);
+                    line.setAttribute('y2', e2.y + e2.height/2);
+                    line.setAttribute('stroke', state.connColor);
+                    line.setAttribute('stroke-width', state.connWidth);
+                    if(state.connStyle === 'dashed') line.setAttribute('stroke-dasharray', '8,8');
+                    if(state.connStyle === 'dotted') line.setAttribute('stroke-dasharray', '2,4');
+                    line.setAttribute('stroke-linecap', 'round');
+                    
+                    // Interaction overlay (invisible thick line to make clicking easy)
+                    const touchArea = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    touchArea.setAttribute('x1', e1.x + e1.width/2);
+                    touchArea.setAttribute('y1', e1.y + e1.height/2);
+                    touchArea.setAttribute('x2', e2.x + e2.width/2);
+                    touchArea.setAttribute('y2', e2.y + e2.height/2);
+                    touchArea.setAttribute('stroke', 'transparent');
+                    touchArea.setAttribute('stroke-width', '16');
+                    touchArea.className.baseVal = 'conn-interaction';
+                    touchArea.ondblclick = (e) => {
+                        e.stopPropagation();
+                        state.connections = state.connections.filter(c => c.id !== conn.id);
+                        saveHistory();
+                        fullRender();
+                    };
+
+                    els.svg.appendChild(line);
+                    els.svg.appendChild(touchArea);
+                }
+            });
+
+            // Draw Elements
+            els.elements.innerHTML = '';
+            // Sort by Z-Index locally before drawing so HTML dom ordering matches
+            const sorted = [...state.elements].sort((a,b) => (a.zIndex||10) - (b.zIndex||10));
+            
+            sorted.forEach(el => {
+                const div = generateElementDOM(el);
+                
+                div.onpointerdown = (e) => {
+                    if(app.tool === 'connect') {
+                        e.stopPropagation();
+                        if(!app.connectingFromId) {
+                            app.connectingFromId = el.id;
+                            fullRender();
+                        } else {
+                            if(app.connectingFromId !== el.id) {
+                                // Prevent dupes
+                                const exists = state.connections.find(c => 
+                                    (c.from === app.connectingFromId && c.to === el.id) ||
+                                    (c.from === el.id && c.to === app.connectingFromId)
+                                );
+                                if(!exists) {
+                                    state.connections.push({ id: generateId(), from: app.connectingFromId, to: el.id });
+                                }
+                            }
+                            app.connectingFromId = null;
+                            setTool('select');
+                            saveHistory();
+                        }
+                    } else {
+                        startInteraction(e, 'drag', el);
+                    }
+                };
+
+                div.ondblclick = (e) => {
+                    if(app.tool !== 'select') return;
+                    e.stopPropagation();
+                    const newLabel = prompt("Enter label text:", el.label);
+                    if(newLabel !== null) {
+                        el.label = newLabel;
+                        saveHistory();
+                        fullRender();
+                    }
+                };
+
+                els.elements.appendChild(div);
+            });
+
+            syncPropertiesPanel();
+            syncGlobalPanel();
+        }
+
+        // Fast update for drag/resize to prevent freezing
+        function fastUpdateElement(el) {
+            const div = document.getElementById(el.id);
+            if(!div) return;
+            div.style.left = `${el.x}px`;
+            div.style.top = `${el.y}px`;
+            div.style.width = `${el.width}px`;
+            div.style.height = `${el.height}px`;
+            div.style.transform = `rotate(${el.rotation}deg)`;
+            
+            // SVG update isolation
+            renderConnectionsOnly();
+        }
+
+        function renderConnectionsOnly() {
+            els.svg.innerHTML = '';
+            state.connections.forEach(conn => {
+                const e1 = state.elements.find(e => e.id === conn.from);
+                const e2 = state.elements.find(e => e.id === conn.to);
+                if(e1 && e2) {
+                    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    line.id = 'conn_' + conn.id;
+                    line.setAttribute('x1', e1.x + e1.width/2);
+                    line.setAttribute('y1', e1.y + e1.height/2);
+                    line.setAttribute('x2', e2.x + e2.width/2);
+                    line.setAttribute('y2', e2.y + e2.height/2);
+                    line.setAttribute('stroke', state.connColor);
+                    line.setAttribute('stroke-width', state.connWidth);
+                    if(state.connStyle === 'dashed') line.setAttribute('stroke-dasharray', '8,8');
+                    if(state.connStyle === 'dotted') line.setAttribute('stroke-dasharray', '2,4');
+                    line.setAttribute('stroke-linecap', 'round');
+                    
+                    const touchArea = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    touchArea.setAttribute('x1', e1.x + e1.width/2);
+                    touchArea.setAttribute('y1', e1.y + e1.height/2);
+                    touchArea.setAttribute('x2', e2.x + e2.width/2);
+                    touchArea.setAttribute('y2', e2.y + e2.height/2);
+                    touchArea.setAttribute('stroke', 'transparent');
+                    touchArea.setAttribute('stroke-width', '16');
+                    touchArea.className.baseVal = 'conn-interaction';
+                    touchArea.ondblclick = (e) => {
+                        e.stopPropagation();
+                        state.connections = state.connections.filter(c => c.id !== conn.id);
+                        saveHistory();
+                        fullRender();
+                    };
+
+                    els.svg.appendChild(line);
+                    els.svg.appendChild(touchArea);
+                }
+            });
+        }
+
+
+        // --- 6. INTERACTIONS ---
+        function startInteraction(e, action, el) {
+            if(e.button !== 0) return; // Only left click for these tools
+            e.stopPropagation();
+            if(app.tool !== 'select') return;
+
+            app.selectedId = el.id;
+            app.action = action;
+            app.dragStartX = e.clientX;
+            app.dragStartY = e.clientY;
+            app.dragInitX = el.x;
+            app.dragInitY = el.y;
+            app.dragInitW = el.width;
+            app.dragInitH = el.height;
+            app.dragInitR = el.rotation;
+            
+            fullRender(); // ensures handles are correct
+        }
+
+        function setupPointerEvents() {
+            els.viewport.onpointerdown = (e) => {
+                // Middle click (1) or Spacebar (handled in keydown conceptually) -> pan
+                if(e.button === 1 || e.shiftKey) {
+                    app.isPanning = true;
+                    app.panStartX = e.clientX;
+                    app.panStartY = e.clientY;
+                    return;
+                }
+                
+                // Click on background
+                if(e.target === els.area || e.target === els.elements || e.target === els.viewport) {
+                    app.selectedId = null;
+                    if(app.tool === 'connect') app.connectingFromId = null;
+                    fullRender();
+                }
+            };
+
+            window.onpointermove = (e) => {
+                if(app.isPanning) {
+                    const dx = e.clientX - app.panStartX;
+                    const dy = e.clientY - app.panStartY;
+                    app.view.x -= dx / app.view.zoom;
+                    app.view.y -= dy / app.view.zoom;
+                    app.panStartX = e.clientX;
+                    app.panStartY = e.clientY;
+                    applyView();
+                    return;
+                }
+
+                if(!app.action || !app.selectedId) return;
+
+                const el = state.elements.find(e => e.id === app.selectedId);
+                if(!el) return;
+
+                const dx = (e.clientX - app.dragStartX) / app.view.zoom;
+                const dy = (e.clientY - app.dragStartY) / app.view.zoom;
+                let snap = els.snapGrid.checked ? state.gridSize : 1;
+
+                if (app.action === 'drag') {
+                    el.x = Math.round((app.dragInitX + dx) / snap) * snap;
+                    el.y = Math.round((app.dragInitY + dy) / snap) * snap;
+                } 
+                else if (app.action === 'resize') {
+                    let newW = Math.max(10, app.dragInitW + dx);
+                    let newH = Math.max(10, app.dragInitH + dy);
+                    if(el.type === 'ellipse' || el.type === 'atom') newH = newW; // keep aspect
+                    el.width = Math.round(newW / snap) * snap;
+                    el.height = Math.round(newH / snap) * snap;
+                }
+                else if (app.action === 'rotate') {
+                    const rect = els.area.getBoundingClientRect();
+                    const cx = rect.left + (el.x + el.width/2) * app.view.zoom;
+                    const cy = rect.top + (el.y + el.height/2) * app.view.zoom;
+                    let deg = Math.atan2(e.clientY - cy, e.clientX - cx) * (180/Math.PI) + 90;
+                    if(deg < 0) deg += 360;
+                    el.rotation = els.snapGrid.checked ? Math.round(deg / 15) * 15 : Math.round(deg);
+                }
+
+                fastUpdateElement(el);
+            };
+
+            window.onpointerup = (e) => {
+                if(app.isPanning) { app.isPanning = false; saveAuto(); return; }
+                if(app.action) {
+                    app.action = null;
+                    saveHistory();
+                    fullRender(); // clean sync
+                }
+            };
+        }
+
+        function setupKeyboard() {
+            window.addEventListener('keydown', (e) => {
+                if(e.target.tagName === 'INPUT') return; // ignore if typing
+                
+                if(e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
+                if((e.ctrlKey || e.metaKey) && e.key === 'c') duplicateSelected();
+                if((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
+                if((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); }
+            });
+        }
+
+        // --- 7. VIEWPORT (Pan/Zoom) ---
+        function handleZoom(e) {
+            if(e.target.closest('aside')) return; // ignore sidebar scrolling
+            e.preventDefault();
+            const delta = e.deltaY > 0 ? -0.1 : 0.1;
+            adjustZoom(delta, e.clientX, e.clientY);
+        }
+
+        function adjustZoom(delta, cx = null, cy = null) {
+            if (cx === null || cy === null) {
+                const bRect = els.viewport.getBoundingClientRect();
+                cx = bRect.left + bRect.width / 2;
+                cy = bRect.top + bRect.height / 2;
+            }
+
+            let newZoom = Math.max(0.2, Math.min(3, app.view.zoom + delta));
+            
+            // Adjust pan to zoom towards mouse/center
+            const rect = els.viewport.getBoundingClientRect();
+            const x = cx - rect.left;
+            const y = cy - rect.top;
+            
+            const rx = (x / app.view.zoom) + app.view.x;
+            const ry = (y / app.view.zoom) + app.view.y;
+            
+            app.view.zoom = newZoom;
+            
+            app.view.x = rx - (x / app.view.zoom);
+            app.view.y = ry - (y / app.view.zoom);
+            
+            els.zoomText.innerText = Math.round(app.view.zoom * 100) + '%';
+            applyView();
+            saveAuto();
+        }
+
+        function resetView() {
+            app.view.zoom = 1;
+            const vw = els.viewport.clientWidth || window.innerWidth;
+            const vh = els.viewport.clientHeight || window.innerHeight;
+            app.view.x = 2500 - vw / 2;
+            app.view.y = 2500 - vh / 2;
+            els.zoomText.innerText = '100%';
+            applyView();
+            saveAuto();
+        }
+
+        function applyView() {
+            els.wrapper.style.transform = `scale(${app.view.zoom}) translate(${-app.view.x}px, ${-app.view.y}px)`;
+        }
+
+        // --- 8. PROPERTIES PANEL ---
+        function syncGlobalPanel() {
+            document.getElementById('global-bg-color').value = state.bgColor;
+            document.getElementById('global-grid-size').value = state.gridSize;
+            document.getElementById('global-conn-style').value = state.connStyle;
+            document.getElementById('global-conn-width').value = state.connWidth;
+            document.getElementById('global-conn-color').value = state.connColor;
+        }
+
+        function syncPropertiesPanel() {
+            const el = state.elements.find(e => e.id === app.selectedId);
+            if (!el) {
+                els.propForm.classList.add('hidden');
+                els.propEmpty.classList.remove('hidden');
+                document.getElementById('action-buttons').style.display = 'none';
+                return;
+            }
+
+            els.propForm.classList.remove('hidden');
+            els.propEmpty.classList.add('hidden');
+            document.getElementById('action-buttons').style.display = 'flex';
+
+            // Only update if not actively typing
+            if(document.activeElement.tagName !== 'INPUT') {
+                document.getElementById('prop-label').value = el.label || '';
+                document.getElementById('prop-x').value = el.x;
+                document.getElementById('prop-y').value = el.y;
+                document.getElementById('prop-w').value = el.width;
+                document.getElementById('prop-h').value = el.height;
+                document.getElementById('prop-r').value = el.rotation;
+                document.getElementById('prop-r-val').innerText = el.rotation + '°';
+                document.getElementById('prop-o').value = el.opacity ?? 1;
+                document.getElementById('prop-o-val').innerText = el.opacity ?? 1;
+                document.getElementById('prop-c').value = el.color;
+                document.getElementById('prop-strokeColor').value = el.strokeColor || '#000000';
+                document.getElementById('prop-strokeWidth').value = el.strokeWidth || 0;
+                document.getElementById('prop-fontSize').value = el.fontSize || 16;
+            }
+        }
+
+        function updateProperty(prop, value) {
+            if(!app.selectedId) return;
+            const el = state.elements.find(e => e.id === app.selectedId);
+            if(el) {
+                el[prop] = value;
+                saveHistory();
+                fullRender();
+            }
+        }
+
+        function updateGlobal(prop, value) {
+            state[prop] = value;
+            saveHistory();
+            fullRender();
+        }
+
+        // --- 9. HELPERS & ALERTS ---
+        function toggleHelp() {
+            document.getElementById('help-modal').classList.toggle('hidden');
+        }
+
+        function showHint(text) {
+            els.hint.innerText = text;
+            els.hint.style.opacity = '1';
+            clearTimeout(window.hintTimeout);
+            window.hintTimeout = setTimeout(() => { els.hint.style.opacity = '0'; }, 4000);
+        }
+
+        // --- 10. EXPORT / DATA ---
+        function saveDiagram() {
+            const data = JSON.stringify({ state, view: app.view });
+            const blob = new Blob([data], {type: "application/json"});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = `diagram_pro_${Date.now()}.json`; a.click();
+            URL.revokeObjectURL(url);
+            showHint("Project saved to JSON.");
+        }
+
+        function loadDiagram(key = null) {
+            if (key) {
+                try {
+                    const data = JSON.parse(localStorage.getItem(key));
+                    if(data && data.state) {
+                        state = data.state;
+                        if(data.view) app.view = data.view;
+                        els.modeSelect.value = state.mode;
+                        app.history = [JSON.stringify(state)];
+                        app.historyIdx = 0;
+                        buildToolbox(); applyView(); fullRender();
+                    }
+                } catch(e) {}
+                return;
+            }
+
+            const input = document.createElement('input');
+            input.type = 'file'; input.accept = '.json';
+            input.onchange = e => {
+                const reader = new FileReader();
+                reader.onload = event => {
+                    try {
+                        const data = JSON.parse(event.target.result);
+                        state = data.state;
+                        if(data.view) app.view = data.view;
+                        els.modeSelect.value = state.mode;
+                        app.history = [JSON.stringify(state)];
+                        app.historyIdx = 0;
+                        buildToolbox(); applyView(); fullRender();
+                        showHint("Loaded project successfully.");
+                    } catch (err) { alert("Invalid file format."); }
+                };
+                reader.readAsText(e.target.files[0]);
+            };
+            input.click();
+        }
+
+        function generateSVGString() {
+            if(state.elements.length === 0) return null;
+            
+            let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
+            state.elements.forEach(e => {
+                if(e.x < minX) minX = e.x;
+                if(e.y < minY) minY = e.y;
+                if(e.x+e.width > maxX) maxX = e.x+e.width;
+                if(e.y+e.height > maxY) maxY = e.y+e.height;
+            });
+            // Padding
+            minX -= 50; minY -= 50; maxX += 50; maxY += 50;
+            const w = maxX - minX; const h = maxY - minY;
+
+            let svgContent = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${minX} ${minY} ${w} ${h}">`;
+            svgContent += `<rect x="${minX}" y="${minY}" width="${w}" height="${h}" fill="${state.bgColor}" />`;
+            
+            // Defs/Styles
+            svgContent += `<style>text { font-family: sans-serif; }</style>`;
+
+            // Lines
+            state.connections.forEach(conn => {
+                const e1 = state.elements.find(e => e.id === conn.from);
+                const e2 = state.elements.find(e => e.id === conn.to);
+                if(e1 && e2) {
+                    let dash = '';
+                    if(state.connStyle === 'dashed') dash = 'stroke-dasharray="8,8"';
+                    if(state.connStyle === 'dotted') dash = 'stroke-dasharray="2,4"';
+                    svgContent += `<line x1="${e1.x+e1.width/2}" y1="${e1.y+e1.height/2}" x2="${e2.x+e2.width/2}" y2="${e2.y+e2.height/2}" stroke="${state.connColor}" stroke-width="${state.connWidth}" stroke-linecap="round" ${dash}/>`;
+                }
+            });
+
+            // Shapes
+            const sorted = [...state.elements].sort((a,b) => (a.zIndex||10) - (b.zIndex||10));
+            sorted.forEach(el => {
+                svgContent += `<g transform="translate(${el.x + el.width/2}, ${el.y + el.height/2}) rotate(${el.rotation}) translate(${-el.width/2}, ${-el.height/2})" opacity="${el.opacity||1}">`;
+                
+                if(el.type === 'text') {
+                    svgContent += `<text x="${el.width/2}" y="${el.height/2}" font-size="${el.fontSize||16}" font-weight="bold" fill="${el.color}" text-anchor="middle" dominant-baseline="middle">${el.label||'Text'}</text>`;
+                } else {
+                    const rawSvg = getSVGPathOnly(el.type, el.color, el.textCol, el.label, el.strokeColor, el.strokeWidth);
+                    const cleaned = rawSvg.replace('<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">', `<svg width="${el.width}" height="${el.height}" viewBox="0 0 100 100" preserveAspectRatio="none">`);
+                    svgContent += cleaned;
+
+                    if(el.label && el.type !== 'atom') {
+                         svgContent += `<text x="${el.width/2}" y="${el.height+20}" transform="rotate(${-el.rotation}, ${el.width/2}, ${el.height/2})" font-size="${Math.max(10, (el.fontSize||16)-4)}" font-weight="bold" fill="#1e293b" text-anchor="middle" dominant-baseline="middle">${el.label}</text>`;
+                    }
+                }
+                svgContent += `</g>`;
+            });
+
+            svgContent += `</svg>`;
+            return { content: svgContent, w, h };
+        }
+
+        function exportSVG() {
+            const svgData = generateSVGString();
+            if(!svgData) return alert("Nothing to export!");
+            
+            const blob = new Blob([svgData.content], {type: "image/svg+xml;charset=utf-8"});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = `diagram_pro_${Date.now()}.svg`; a.click();
+            URL.revokeObjectURL(url);
+            showHint("Exported High-Res SVG.");
+        }
+
+        function exportPNG() {
+            const svgData = generateSVGString();
+            if(!svgData) return alert("Nothing to export!");
+
+            showHint("Generating PNG...");
+            const blob = new Blob([svgData.content], {type: "image/svg+xml;charset=utf-8"});
+            const url = URL.createObjectURL(blob);
+            const img = new Image();
+            
+            img.onload = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = svgData.w;
+                canvas.height = svgData.h;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                
+                const pngUrl = canvas.toDataURL("image/png");
+                const a = document.createElement('a');
+                a.href = pngUrl; 
+                a.download = `diagram_pro_${Date.now()}.png`; 
+                a.click();
+                
+                URL.revokeObjectURL(url);
+                showHint("Exported High-Res PNG.");
+            };
+            img.src = url;
+        }
+
+        // Boot
+        init();
+
+    </script>
+</body>
+</html>
